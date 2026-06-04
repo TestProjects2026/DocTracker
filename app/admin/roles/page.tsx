@@ -35,8 +35,8 @@ type UserRow = {
   status: boolean;
   role_id: number;
   department_id: number;
-  Departments?: { department_name: string };
-  Roles?: { role_name: string };
+  departments?: { department_name: string };
+  roles?: { role_name: string };
 };
 
 type DeptRow = {
@@ -739,8 +739,8 @@ export default function RolesPage() {
                   </div>
                 </div>
 
-                <span className="truncate text-sm" style={{ color: "var(--dp-text-3)" }}>{user.Departments?.department_name ?? "—"}</span>
-                <span className="truncate text-sm" style={{ color: "var(--dp-text-3)" }}>{user.Roles?.role_name ?? "—"}</span>
+                <span className="truncate text-sm" style={{ color: "var(--dp-text-3)" }}>{user.departments?.department_name ?? "—"}</span>
+                <span className="truncate text-sm" style={{ color: "var(--dp-text-3)" }}>{user.roles?.role_name ?? "—"}</span>
 
                 {/* Status */}
                 <div className="flex justify-center">

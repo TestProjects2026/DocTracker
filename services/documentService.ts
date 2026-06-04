@@ -15,11 +15,11 @@ import type {
   UserRecord,
 } from "@/types";
 
-const DOCUMENTS_TABLE = "Documents";
-const LOGS_TABLE = "Document_Logs";
-const STATUS_HISTORY_TABLE = "Document_Status_History";
-const DEPARTMENTS_TABLE = "Departments";
-const USERS_TABLE = "Users";
+const DOCUMENTS_TABLE = "documents";
+const LOGS_TABLE = "document_logs";
+const STATUS_HISTORY_TABLE = "document_status_history";
+const DEPARTMENTS_TABLE = "departments";
+const USERS_TABLE = "users";
 const SIGNATURES_BUCKET = "signatures";
 
 class DocumentTrackingError extends Error {
@@ -650,11 +650,11 @@ export async function approveAssignedDocument(
 
   const signatureBuffer = parseSignatureDataUrl(input.signatureDataUrl);
   const signaturePath = `${documentId}/${Date.now()}-${userId}.png`;
-  const supabase = createServerSupabaseClient();
+  const supabaseClient = createServerSupabaseClient();
 
   await ensureSignaturesBucket();
 
-  const { error: uploadError } = await supabase.storage
+  const { error: uploadError } = await supabaseClient.storage
     .from(SIGNATURES_BUCKET)
     .upload(signaturePath, signatureBuffer, {
       contentType: "image/png",
@@ -665,7 +665,7 @@ export async function approveAssignedDocument(
     throw new DocumentTrackingError(uploadError.message, 500);
   }
 
-  const { data: publicUrlData } = supabase.storage
+  const { data: publicUrlData } = supabaseClient.storage
     .from(SIGNATURES_BUCKET)
     .getPublicUrl(signaturePath);
 
@@ -686,6 +686,16 @@ export async function approveAssignedDocument(
     remarks: `${remarks} Signature: ${signatureUrl}`,
     status: "completed",
   });
+
+  // Persist signature URL on the document record so subsequent operations can verify it.
+  const { error: updateError } = await supabaseClient
+    .from(DOCUMENTS_TABLE)
+    .update({ signature_url: signatureUrl })
+    .eq("document_id", documentId);
+
+  if (updateError) {
+    throw new DocumentTrackingError(updateError.message, 500);
+  }
 
   return {
     document_id: document.document_id,

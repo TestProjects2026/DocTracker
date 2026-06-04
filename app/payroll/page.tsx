@@ -368,16 +368,15 @@ function getTrackerSteps(chain: ChainOfCustody | null): TrackerStep[] {
 
 function SignaturePad({
   disabled,
-  onApprove,
+  onSignatureChange,
 }: {
   disabled: boolean;
-  onApprove: (signatureDataUrl: string, remarks: string) => Promise<void>;
+  onSignatureChange: (signatureDataUrl: string | null, remarks: string, hasInk: boolean) => void;
 }) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [hasInk, setHasInk] = useState(false);
   const [remarks, setRemarks] = useState("");
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -414,7 +413,7 @@ function SignaturePad({
   }
 
   function start(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (disabled || saving) return;
+    if (disabled) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
@@ -426,13 +425,15 @@ function SignaturePad({
   }
 
   function move(event: React.PointerEvent<HTMLCanvasElement>) {
-    if (!drawing || disabled || saving) return;
+    if (!drawing || disabled) return;
     const ctx = canvasRef.current?.getContext("2d");
     if (!ctx) return;
     const point = getPoint(event);
     ctx.lineTo(point.x, point.y);
     ctx.stroke();
-    setHasInk(true);
+    if (!hasInk) {
+      setHasInk(true);
+    }
   }
 
   function clear() {
@@ -441,22 +442,14 @@ function SignaturePad({
     if (!canvas || !ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     setHasInk(false);
+    onSignatureChange(null, remarks, false);
   }
 
-  async function save() {
+  function updateSignatureState() {
     const canvas = canvasRef.current;
-    if (!canvas || !hasInk) return;
-    setSaving(true);
-    setError("");
-    try {
-      await onApprove(canvas.toDataURL("image/png"), remarks);
-      clear();
-      setRemarks("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save signature.");
-    } finally {
-      setSaving(false);
-    }
+    if (!canvas) return;
+    const dataUrl = hasInk ? canvas.toDataURL("image/png") : null;
+    onSignatureChange(dataUrl, remarks, hasInk);
   }
 
   return (
@@ -467,25 +460,30 @@ function SignaturePad({
         style={{ borderColor: "var(--dp-card-border)", touchAction: "none", opacity: disabled ? 0.55 : 1 }}
         onPointerDown={start}
         onPointerMove={move}
-        onPointerUp={() => setDrawing(false)}
-        onPointerLeave={() => setDrawing(false)}
+        onPointerUp={() => {
+          setDrawing(false);
+          updateSignatureState();
+        }}
+        onPointerLeave={() => {
+          setDrawing(false);
+          updateSignatureState();
+        }}
       />
       <textarea
         rows={2}
         value={remarks}
-        onChange={(e) => setRemarks(e.target.value)}
+        onChange={(e) => {
+          setRemarks(e.target.value);
+          onSignatureChange(hasInk ? canvasRef.current?.toDataURL("image/png") ?? null : null, e.target.value, hasInk);
+        }}
         placeholder="Approval remarks..."
-        disabled={disabled || saving}
+        disabled={disabled}
         className="w-full resize-none rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-200"
         style={{ borderColor: "var(--dp-card-border)", backgroundColor: "var(--dp-card-bg)", color: "var(--dp-text-1)" }}
       />
       <div className="flex gap-2">
-        <button type="button" onClick={clear} disabled={disabled || saving || !hasInk} className="flex-1 rounded-xl border py-2.5 text-sm font-semibold disabled:opacity-50" style={{ borderColor: "var(--dp-card-border)", color: "var(--dp-text-3)" }}>
+        <button type="button" onClick={clear} disabled={disabled || !hasInk} className="flex-1 rounded-xl border py-2.5 text-sm font-semibold disabled:opacity-50" style={{ borderColor: "var(--dp-card-border)", color: "var(--dp-text-3)" }}>
           Clear
-        </button>
-        <button type="button" onClick={save} disabled={disabled || saving || !hasInk} className="flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold disabled:opacity-60" style={{ backgroundColor: "var(--dp-primary)", color: "#fff" }}>
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />}
-          {saving ? "Saving..." : "Sign & Approve"}
         </button>
       </div>
       {error && (
@@ -518,17 +516,12 @@ export default function DocumentsPage() {
   const [statusSubmitting, setStatusSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
   const [detailsError, setDetailsError] = useState("");
-  const [detailTab, setDetailTab] = useState<"custody" | "actions" | "esign">("custody");
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
+  const [signatureRemarks, setSignatureRemarks] = useState("");
+  const [signatureHasInk, setSignatureHasInk] = useState(false);
+  const [detailTab, setDetailTab] = useState<"custody" | "actions">("custody");
 
-  // DocuSign state
-  const [signingStatus, setSigningStatus] = useState<SigningStatus>(null);
-  const [signingLoading, setSigningLoading] = useState(false);
-  const [signers, setSigners] = useState<SignerInfo[]>([{ name: "", email: "" }]);
-  const [showSignModal, setShowSignModal] = useState(false);
-  const [signError, setSignError] = useState("");
-  const [signSubmitting, setSignSubmitting] = useState(false);
-  const [voidingEnvelope, setVoidingEnvelope] = useState(false);
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  // E-signature handled via in-page SignaturePad (DocuSign UI removed)
 
   async function fetchDocuments() {
     try {
@@ -709,21 +702,35 @@ export default function DocumentsPage() {
   async function handleOpenDetails(documentId: number) {
     setSelectedDocumentId(documentId);
     setSelectedChain(null);
-    setSigningStatus(null);
-    setSignError("");
+    setDetailsError("");
     setDetailTab("custody");
-    await Promise.all([
-      fetchDocumentDetails(documentId),
-      fetchSigningStatus(documentId),
-    ]);
+    await fetchDocumentDetails(documentId);
   }
 
   async function handleCreateMovement(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!selectedDocumentId || !selectedChain) return;
+    if (!selectedDocumentId || !selectedChain || !user) return;
+    // Require all movement fields
     if (!movementForm.to_department_id) {
       setDetailsError("Please select the next department.");
+      return;
+    }
+    if (!movementForm.released_by) {
+      setDetailsError("Please select who is releasing the document.");
+      return;
+    }
+    if (!movementForm.received_by) {
+      setDetailsError("Please select who will receive the document.");
+      return;
+    }
+    if (!movementForm.remarks || movementForm.remarks.trim() === "") {
+      setDetailsError("Please add remarks explaining the handoff.");
+      return;
+    }
+
+    if (!signatureHasInk || !signatureDataUrl) {
+      setDetailsError("Please sign the document before confirming movement.");
       return;
     }
 
@@ -731,40 +738,76 @@ export default function DocumentsPage() {
     setDetailsError("");
 
     try {
-      const response = await fetch(`/api/documents/${selectedDocumentId}/logs`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const approveResponse = await fetch(
+        `/api/documents/${selectedDocumentId}/approve`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user_id: user.user_id,
+            signatureDataUrl: signatureDataUrl,
+            remarks: signatureRemarks || "Signed and approved by assigned receiver.",
+          }),
         },
-        body: JSON.stringify({
-          from_department_id: selectedChain.current_department_id,
-          to_department_id: Number(movementForm.to_department_id),
-          released_by: movementForm.released_by
-            ? Number(movementForm.released_by)
-            : null,
-          received_by: movementForm.received_by
-            ? Number(movementForm.received_by)
-            : null,
-          remarks: movementForm.remarks,
-          date_received: new Date().toISOString(),
-          date_released: new Date().toISOString(),
-          status: movementForm.status,
-        }),
-      });
+      );
 
-      const result = (await response.json()) as { error?: string };
-      if (!response.ok) {
-        throw new Error(result.error ?? "Unable to move document.");
+      const approveResult = (await approveResponse.json()) as { error?: string };
+      if (!approveResponse.ok) {
+        throw new Error(approveResult.error ?? "Unable to approve document.");
       }
 
-      await Promise.all([
-        fetchDocuments(),
-        fetchDocumentDetails(selectedDocumentId),
-      ]);
-      setMovementForm({
-        ...EMPTY_MOVEMENT_FORM,
-        status: movementForm.status,
-      });
+      const movementResponse = await fetch(
+        `/api/documents/${selectedDocumentId}/logs`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from_department_id: selectedChain.current_department_id,
+            to_department_id: Number(movementForm.to_department_id),
+            released_by: movementForm.released_by
+              ? Number(movementForm.released_by)
+              : null,
+            received_by: movementForm.received_by
+              ? Number(movementForm.received_by)
+              : null,
+            remarks: movementForm.remarks,
+            date_received: new Date().toISOString(),
+            date_released: new Date().toISOString(),
+          }),
+        },
+      );
+
+      const movementResult = (await movementResponse.json()) as { error?: string };
+      if (!movementResponse.ok) {
+        throw new Error(movementResult.error ?? "Unable to move document.");
+      }
+
+      if (statusForm.status) {
+        const statusResponse = await fetch(
+          `/api/documents/${selectedDocumentId}/status`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              status: statusForm.status,
+              updated_at: new Date().toISOString(),
+            }),
+          },
+        );
+
+        const statusResult = (await statusResponse.json()) as { error?: string };
+        if (!statusResponse.ok) {
+          throw new Error(statusResult.error ?? "Unable to update status.");
+        }
+      }
+
+      await Promise.all([fetchDocuments(), fetchDocumentDetails(selectedDocumentId)]);
+      setMovementForm({ ...EMPTY_MOVEMENT_FORM });
+      setSignatureDataUrl(null);
+      setSignatureRemarks("");
+      setSignatureHasInk(false);
     } catch (error) {
       setDetailsError(
         error instanceof Error ? error.message : "Unable to move document.",
@@ -819,125 +862,7 @@ export default function DocumentsPage() {
     }
   }
 
-  async function fetchSigningStatus(documentId: number) {
-    setSigningLoading(true);
-    try {
-      const res = await fetch(`/api/documents/${documentId}/sign`);
-      const result = (await res.json()) as { data?: SigningStatus; error?: string };
-      if (res.ok && result.data && result.data.envelopeId) {
-        setSigningStatus(result.data);
-      } else {
-        setSigningStatus(null);
-      }
-    } catch {
-      setSigningStatus(null);
-    } finally {
-      setSigningLoading(false);
-    }
-  }
-
-  async function handleSendForSigning(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedDocumentId) return;
-
-    const validSigners = signers.filter((s) => s.name.trim() && s.email.trim());
-    if (validSigners.length === 0) {
-      setSignError("Add at least one signer with a name and email.");
-      return;
-    }
-
-    setSignSubmitting(true);
-    setSignError("");
-
-    try {
-      const res = await fetch(`/api/documents/${selectedDocumentId}/sign`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signers: validSigners }),
-      });
-      const result = (await res.json()) as { data?: { envelope_id: string; status: string }; error?: string };
-
-      if (!res.ok) throw new Error(result.error ?? "Failed to send for signing.");
-
-      setShowSignModal(false);
-      setSigners([{ name: "", email: "" }]);
-      await Promise.all([fetchDocuments(), fetchSigningStatus(selectedDocumentId)]);
-    } catch (err) {
-      setSignError(err instanceof Error ? err.message : "Failed to send for signing.");
-    } finally {
-      setSignSubmitting(false);
-    }
-  }
-
-  async function handleVoidEnvelope() {
-    if (!selectedDocumentId) return;
-    if (!confirm("Are you sure you want to void this signing request?")) return;
-
-    setVoidingEnvelope(true);
-    try {
-      const res = await fetch(`/api/documents/${selectedDocumentId}/sign`, {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "Voided by DPWH admin" }),
-      });
-      if (!res.ok) {
-        const r = (await res.json()) as { error?: string };
-        throw new Error(r.error ?? "Failed to void envelope.");
-      }
-      await Promise.all([fetchDocuments(), fetchSigningStatus(selectedDocumentId)]);
-    } catch (err) {
-      setDetailsError(err instanceof Error ? err.message : "Failed to void envelope.");
-    } finally {
-      setVoidingEnvelope(false);
-    }
-  }
-
-  async function handleDownloadSigned() {
-    if (!selectedDocumentId) return;
-    setDownloadingPdf(true);
-    try {
-      const res = await fetch(`/api/documents/${selectedDocumentId}/sign/download`);
-      if (!res.ok) {
-        const r = (await res.json()) as { error?: string };
-        throw new Error(r.error ?? "Download failed.");
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `signed-document-${selectedDocumentId}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setDetailsError(err instanceof Error ? err.message : "Download failed.");
-    } finally {
-      setDownloadingPdf(false);
-    }
-  }
-
-  async function handleAssignedApproval(signatureDataUrl: string, remarks: string) {
-    if (!selectedDocumentId || !user) return;
-    setDetailsError("");
-
-    const response = await fetch(`/api/documents/${selectedDocumentId}/approve`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user_id: user.user_id,
-        signatureDataUrl,
-        remarks,
-      }),
-    });
-    const result = (await response.json()) as { error?: string };
-    if (!response.ok) {
-      throw new Error(result.error ?? "Unable to approve document.");
-    }
-
-    await Promise.all([
-      fetchDocuments(),
-      fetchDocumentDetails(selectedDocumentId),
-    ]);
-  }
+  
 
   useEffect(() => {
     fetchDocuments();
@@ -990,8 +915,7 @@ export default function DocumentsPage() {
     setSelectedDocumentId(null);
     setSelectedChain(null);
     setDetailsError("");
-    setSigningStatus(null);
-    setSignError("");
+    // DocuSign UI removed; clear detail errors only
   };
 
   const inputCls = "w-full rounded-xl border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-200 transition-shadow";
@@ -1416,7 +1340,7 @@ export default function DocumentsPage() {
                 <div className="rounded-2xl overflow-hidden" style={{ backgroundColor: "var(--dp-card-bg)", border: "1px solid var(--dp-card-border)" }}>
                   {/* Tab bar */}
                   <div className="flex items-center border-b px-6" style={{ borderColor: "var(--dp-card-border)" }}>
-                    {(["custody", "actions", "esign"] as const).map((tab) => {
+                    {(["custody", "actions"] as const).map((tab) => {
                       const labels = { custody: "Chain of Custody", actions: "Actions", esign: "E-Signature" };
                       return (
                         <button
@@ -1515,7 +1439,7 @@ export default function DocumentsPage() {
                             <CustomSelect label="Next Department" value={movementForm.to_department_id} onChange={(v) => setMovementForm((p) => ({ ...p, to_department_id: v }))} options={departments.filter((d) => d.department_id !== selectedChain.current_department_id).map((d) => ({ value: String(d.department_id), label: d.department_name }))} placeholder="Select department…" />
                             <CustomSelect label="Released By" value={movementForm.released_by} onChange={(v) => setMovementForm((p) => ({ ...p, released_by: v }))} options={users.map((u) => ({ value: String(u.user_id), label: u.name }))} placeholder="Select user…" />
                             <CustomSelect label="Received By" value={movementForm.received_by} onChange={(v) => setMovementForm((p) => ({ ...p, received_by: v }))} options={users.map((u) => ({ value: String(u.user_id), label: u.name }))} placeholder="Select user…" />
-                            <CustomSelect label="Status After Move" value={movementForm.status} onChange={(v) => setMovementForm((p) => ({ ...p, status: v }))} options={DOCUMENT_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))} />
+                            {/* Status After Move removed — status is managed via Change Status */}
                             <div>
                               <div className="mb-1.5 flex items-center">
                                 <span className="inline-block w-0.5 h-3.5 rounded-full mr-2 shrink-0" style={{ backgroundColor: "var(--dp-primary)" }} />
@@ -1523,9 +1447,9 @@ export default function DocumentsPage() {
                               </div>
                               <textarea rows={2} value={movementForm.remarks} onChange={(e) => setMovementForm((p) => ({ ...p, remarks: e.target.value }))} placeholder="Explain the handoff…" className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none resize-none focus:ring-2 focus:ring-blue-200" style={{ borderColor: "var(--dp-card-border)", backgroundColor: "var(--dp-card-bg)", color: "var(--dp-text-1)" }} />
                             </div>
-                            <button type="submit" disabled={movementSubmitting} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "var(--dp-primary)", color: "#fff", boxShadow: "0 4px 14px rgba(51,56,160,0.22)" }}>
+                            <button type="submit" disabled={movementSubmitting || !signatureHasInk} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "var(--dp-primary)", color: "#fff", boxShadow: "0 4px 14px rgba(51,56,160,0.22)" }}>
                               {movementSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                              {movementSubmitting ? "Saving…" : "Save Movement"}
+                              {movementSubmitting ? "Saving…" : "Confirm Movement"}
                             </button>
                           </form>
                         </div>
@@ -1538,101 +1462,41 @@ export default function DocumentsPage() {
                             </div>
                             <div>
                               <h3 className="text-sm font-semibold" style={{ color: "var(--dp-text-1)" }}>Change Status</h3>
-                              <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>Add a status entry for this document</p>
+                              <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>Select the status that will be saved together with movement</p>
                             </div>
                           </div>
-                          <form onSubmit={handleCreateStatus} className="space-y-3">
-                            <CustomSelect label="Status" value={statusForm.status} onChange={(v) => setStatusForm({ status: v })} options={DOCUMENT_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))} />
-                            <button type="submit" disabled={statusSubmitting} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "var(--dp-primary)", color: "#fff" }}>
-                              {statusSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                              {statusSubmitting ? "Saving…" : "Save Status"}
-                            </button>
-                          </form>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* ── Tab: E-Signature ── */}
-                    {detailTab === "esign" && (
-                      <div className="grid gap-6 lg:grid-cols-2">
-                        <div className="rounded-2xl p-5" style={{ backgroundColor: "var(--dp-info-bg)", border: "1px solid var(--dp-divider)" }}>
-                          <div className="mb-3">
-                            <h3 className="text-sm font-semibold" style={{ color: "var(--dp-text-1)" }}>Sign & Approve</h3>
-                            <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>Only the current assigned receiver can sign this document.</p>
-                          </div>
-                          {isAssignedToMe ? (
-                            <SignaturePad disabled={false} onApprove={handleAssignedApproval} />
-                          ) : (
-                            <p className="rounded-xl px-3 py-3 text-xs" style={{ backgroundColor: "#FFFBEB", color: "#D97706", border: "1px solid #FDE68A" }}>
-                              Assigned to {latestLog?.received_by_name ?? "another receiver"}. The signature pad appears when it is assigned to you.
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="max-w-md">
-                        <div className="mb-3">
-                          <h3 className="text-sm font-semibold" style={{ color: "var(--dp-text-1)" }}>E-Signature (DocuSign)</h3>
-                          <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>Send this document for electronic signing</p>
-                        </div>
-                        {signingLoading ? (
-                          <div className="flex items-center justify-center py-10">
-                            <Loader2 className="h-5 w-5 animate-spin" style={{ color: "var(--dp-primary)" }} />
-                          </div>
-                        ) : signingStatus ? (
                           <div className="space-y-3">
-                            <div className="flex items-center justify-between rounded-xl px-3 py-2.5" style={{ backgroundColor: "var(--dp-info-bg)", border: "1px solid var(--dp-divider)" }}>
-                              <div>
-                                <p className="text-xs font-semibold uppercase" style={{ color: "var(--dp-text-4)" }}>Envelope Status</p>
-                                <p className="mt-0.5 text-sm font-semibold capitalize" style={{ color: "var(--dp-text-1)" }}>{signingStatus.status.replaceAll("_", " ")}</p>
-                              </div>
-                              <span className="rounded-full px-2.5 py-1 text-xs font-semibold" style={{
-                                backgroundColor: signingStatus.status === "completed" ? "#F0FDF4" : signingStatus.status === "declined" ? "#FEF2F2" : signingStatus.status === "voided" ? "var(--dp-info-bg)" : "#FFFBEB",
-                                color: signingStatus.status === "completed" ? "#16A34A" : signingStatus.status === "declined" ? "#DC2626" : signingStatus.status === "voided" ? "var(--dp-text-3)" : "#D97706",
-                              }}>{signingStatus.status}</span>
-                            </div>
-                            {signingStatus.signers.length > 0 && (
-                              <div className="space-y-2">
-                                <p className="text-xs font-semibold uppercase" style={{ color: "var(--dp-text-4)" }}>Signers</p>
-                                {signingStatus.signers.map((signer, i) => (
-                                  <div key={i} className="flex items-center gap-2 rounded-xl px-3 py-2" style={{ backgroundColor: "var(--dp-info-bg)", border: "1px solid var(--dp-divider)" }}>
-                                    <Mail className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--dp-text-4)" }} />
-                                    <div className="min-w-0 flex-1">
-                                      <p className="truncate text-xs font-semibold" style={{ color: "var(--dp-text-1)" }}>{signer.name}</p>
-                                      <p className="truncate text-xs" style={{ color: "var(--dp-text-3)" }}>{signer.email}</p>
-                                    </div>
-                                    <span className="shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold capitalize" style={{ backgroundColor: signer.status === "completed" ? "#F0FDF4" : "#FFFBEB", color: signer.status === "completed" ? "#16A34A" : "#D97706" }}>{signer.status}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                            <div className="flex flex-col gap-2 pt-1">
-                              {signingStatus.status === "completed" && (
-                                <button type="button" onClick={handleDownloadSigned} disabled={downloadingPdf} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "#16A34A", color: "#fff" }}>
-                                  {downloadingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                                  {downloadingPdf ? "Downloading…" : "Download Signed PDF"}
-                                </button>
-                              )}
-                              {(signingStatus.status === "sent" || signingStatus.status === "delivered") && (
-                                <button type="button" onClick={handleVoidEnvelope} disabled={voidingEnvelope} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "#FEF2F2", color: "#DC2626", border: "1px solid #FECACA" }}>
-                                  {voidingEnvelope ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
-                                  {voidingEnvelope ? "Voiding…" : "Void Signing Request"}
-                                </button>
-                              )}
-                            </div>
+                            <CustomSelect label="Status" value={statusForm.status} onChange={(v) => setStatusForm({ status: v })} options={DOCUMENT_STATUSES.map((s) => ({ value: s, label: s.replaceAll("_", " ") }))} />
+                            <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>
+                              The selected status will be recorded when you confirm movement. There is only one final confirmation button.
+                            </p>
                           </div>
-                        ) : selectedChain.document.file_url ? (
-                          <button type="button" onClick={() => { setShowSignModal(true); setSignError(""); }} className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90" style={{ backgroundColor: "var(--dp-primary)", color: "#fff" }}>
-                            <PenLine className="h-4 w-4" /> Send for Signing
-                          </button>
-                        ) : (
-                          <p className="rounded-xl px-3 py-3 text-xs" style={{ backgroundColor: "#FFFBEB", color: "#D97706" }}>
-                            Attach a file to this document before sending for signing.
-                          </p>
-                        )}
-                      </div>
+                          {/* E-signature inside Change Status */}
+                          <div style={{ borderTop: "1px solid var(--dp-divider)", paddingTop: "1rem" }}>
+                            <div className="mb-2">
+                              <h4 className="text-xs font-semibold" style={{ color: "var(--dp-text-1)" }}>E-Signature</h4>
+                              <p className="text-xs" style={{ color: "var(--dp-text-4)" }}>Sign here if you are the current assigned receiver</p>
+                            </div>
+                            {isAssignedToMe ? (
+                              <SignaturePad
+                                disabled={movementSubmitting}
+                                onSignatureChange={(dataUrl, remarks, hasInk) => {
+                                  setSignatureDataUrl(dataUrl);
+                                  setSignatureRemarks(remarks);
+                                  setSignatureHasInk(hasInk);
+                                }}
+                              />
+                            ) : (
+                              <p className="rounded-xl px-3 py-3 text-xs" style={{ backgroundColor: "#FFFBEB", color: "#D97706", border: "1px solid #FDE68A" }}>
+                                Assigned to {latestLog?.received_by_name ?? "another receiver"}. The signature pad appears when it is assigned to you.
+                              </p>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     )}
 
+                    
                   </div>
                 </div>
               </div>
@@ -1641,64 +1505,7 @@ export default function DocumentsPage() {
         </div>
       )}
 
-      {/* ══════════════════════════════════════════
-          DOCUSIGN SEND MODAL
-      ══════════════════════════════════════════ */}
-      {showSignModal && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
-          style={{ backgroundColor: "var(--dp-backdrop)", backdropFilter: "blur(4px)" }}
-          onClick={(e) => { if (e.target === e.currentTarget) setShowSignModal(false); }}
-        >
-          <div className="w-full max-w-md rounded-2xl overflow-hidden shadow-2xl" style={{ backgroundColor: "var(--dp-card-bg)", animation: "modalIn 0.2s cubic-bezier(0.34,1.56,0.64,1)" }}>
-            <div className="flex items-center justify-between px-6 py-5" style={{ background: "linear-gradient(135deg,var(--dp-primary) 0%,var(--dp-primary-lt) 100%)" }}>
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl" style={{ backgroundColor: "rgba(255,255,255,0.15)" }}>
-                  <PenLine className="h-4 w-4 text-white" />
-                </div>
-                <div>
-                  <p className="text-xs font-medium" style={{ color: "rgba(255,255,255,0.65)" }}>DocuSign</p>
-                  <p className="text-sm font-bold text-white">Send for Signing</p>
-                </div>
-              </div>
-              <button onClick={() => setShowSignModal(false)} className="rounded-lg p-1.5 transition-colors hover:bg-white/20" style={{ color: "rgba(255,255,255,0.7)" }}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSendForSigning} className="p-6 space-y-4">
-              <p className="text-xs" style={{ color: "var(--dp-text-3)" }}>Add signers who will receive an email invitation from DocuSign.</p>
-              <div className="space-y-3">
-                {signers.map((signer, index) => (
-                  <div key={index} className="rounded-xl p-3 space-y-2" style={{ backgroundColor: "var(--dp-info-bg)", border: "1px solid var(--dp-divider)" }}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold" style={{ color: "var(--dp-text-2)" }}>Signer {index + 1}</span>
-                      {signers.length > 1 && (
-                        <button type="button" onClick={() => setSigners(signers.filter((_, i) => i !== index))} className="rounded-lg p-1 hover:bg-gray-100" style={{ color: "var(--dp-text-4)" }}>
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                    <input type="text" placeholder="Full name" value={signer.name} onChange={(e) => { const u = [...signers]; u[index] = { ...u[index], name: e.target.value }; setSigners(u); }} className={inputCls} style={inputStyle} />
-                    <input type="email" placeholder="Email address" value={signer.email} onChange={(e) => { const u = [...signers]; u[index] = { ...u[index], email: e.target.value }; setSigners(u); }} className={inputCls} style={inputStyle} />
-                  </div>
-                ))}
-              </div>
-              <button type="button" onClick={() => setSigners([...signers, { name: "", email: "" }])} className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--dp-primary)" }}>
-                <Plus className="h-3.5 w-3.5" /> Add another signer
-              </button>
-              {signError && <p className="rounded-xl px-3 py-2 text-xs font-medium" style={{ backgroundColor: "#FEF2F2", color: "#DC2626" }}>{signError}</p>}
-              <div className="flex gap-2 pt-1">
-                <button type="button" onClick={() => setShowSignModal(false)} className="flex-1 rounded-xl border py-2.5 text-sm font-semibold transition-colors hover:bg-gray-50" style={{ borderColor: "var(--dp-card-border)", color: "var(--dp-text-3)" }}>Cancel</button>
-                <button type="submit" disabled={signSubmitting} className="flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60" style={{ backgroundColor: "var(--dp-primary)", color: "#fff" }}>
-                  {signSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenLine className="h-4 w-4" />}
-                  {signSubmitting ? "Sending…" : "Send via DocuSign"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* DocuSign UI removed — e-signature handled in Change Status */}
     </main>
   );
 }

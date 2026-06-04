@@ -31,6 +31,9 @@ create index if not exists document_logs_released_by_idx
 create index if not exists document_status_history_document_idx
   on public."Document_Status_History"(document_id, updated_at);
 
+alter table public."Documents"
+  add column if not exists signature_url text;
+
 create unique index if not exists users_one_active_per_department_idx
   on public."Users"(department_id)
   where status = true;

@@ -8,6 +8,7 @@ export type DocumentRecord = {
   type: string;
   created_by: number | null;
   file_url?: string | null;
+  signature_url?: string | null;
   current_department_id?: number | null;
   current_department_name?: string | null;
   current_assigned_user_id?: number | null;
@@ -119,8 +120,8 @@ export type AdminUserRecord = {
   status: boolean;
   role_id: number;
   department_id: number;
-  Departments?: { department_name: string } | null;
-  Roles?: { role_name: string } | null;
+  departments?: { department_name: string } | null;
+  roles?: { role_name: string } | null;
 };
 
 export type CreateAdminUserInput = {

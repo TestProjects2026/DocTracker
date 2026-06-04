@@ -31,10 +31,10 @@ function LoginForm({
     setError(null);
     setLoading(true);
 
-    // Look up the user in the Users table by email, join their role
+    // Look up the user in the users table by email, join their role
     const { data: users, error: dbError } = await supabase
-      .from("Users")
-      .select("user_id, name, email, password, status, role_id, department_id, Roles(role_name)")
+      .from("users")
+      .select("user_id, name, email, password, status, role_id, department_id, roles(role_name)")
       .ilike("email", email)
       .limit(1);
 
@@ -63,7 +63,7 @@ function LoginForm({
     }
 
     // Save session to localStorage (for UI) and cookie (for middleware)
-    const rolesData = user.Roles as unknown as { role_name: string } | null;
+    const rolesData = user.roles as unknown as { role_name: string } | null;
     const roleName = rolesData?.role_name ?? "Staff";
     const sessionData = JSON.stringify({
       user_id: user.user_id,

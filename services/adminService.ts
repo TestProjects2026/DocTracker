@@ -9,9 +9,9 @@ import type {
   UpdateDepartmentInput,
 } from "@/types";
 
-const USERS_TABLE = "Users";
-const ROLES_TABLE = "Roles";
-const DEPARTMENTS_TABLE = "Departments";
+const USERS_TABLE = "users";
+const ROLES_TABLE = "roles";
+const DEPARTMENTS_TABLE = "departments";
 
 class AdminServiceError extends Error {
   status: number;
@@ -50,7 +50,7 @@ async function getUserOrThrow(userId: number) {
   const supabase = createServerSupabaseClient();
   const { data, error } = await supabase
     .from(USERS_TABLE)
-    .select("*, Departments(department_name), Roles(role_name)")
+    .select("*, departments(department_name), roles(role_name)")
     .eq("user_id", userId)
     .maybeSingle<AdminUserRecord>();
 
@@ -175,7 +175,7 @@ export async function listAdminUsers() {
   const supabase = createServerSupabaseClient();
   const { data, error } = await supabase
     .from(USERS_TABLE)
-    .select("*, Departments(department_name), Roles(role_name)")
+    .select("*, departments(department_name), roles(role_name)")
     .order("user_id", { ascending: false });
 
   if (error) {
@@ -212,7 +212,7 @@ export async function createAdminUser(input: CreateAdminUserInput) {
       role_id: roleId,
       department_id: departmentId,
     })
-    .select("*, Departments(department_name), Roles(role_name)")
+    .select("*, departments(department_name), roles(role_name)")
     .single<AdminUserRecord>();
 
   if (error) {
@@ -276,7 +276,7 @@ export async function updateAdminUser(
     .from(USERS_TABLE)
     .update(updates)
     .eq("user_id", userId)
-    .select("*, Departments(department_name), Roles(role_name)")
+    .select("*, departments(department_name), roles(role_name)")
     .single<AdminUserRecord>();
 
   if (error) {

@@ -34,6 +34,13 @@ export async function POST(
   try {
     const { id } = await context.params;
     const body = await request.json();
+
+    // Require document to have a signature before creating movement.
+    const doc = await import("@/services/documentService").then((m) => m.getDocumentById(parseDocumentId(id)));
+    if (!doc.signature_url) {
+      return NextResponse.json({ error: "Document must be signed before creating a movement." }, { status: 409 });
+    }
+
     const log = await createLog(parseDocumentId(id), body);
     return NextResponse.json({ data: log }, { status: 201 });
   } catch (error) {
